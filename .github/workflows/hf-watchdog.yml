@@ -1,0 +1,38 @@
+name: HF Space watchdog
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # every 10 min (GitHub may delay runs a few minutes)
+  workflow_dispatch:
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restart Spaces that are not running
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SPACES: ${{ secrets.SPACES }}
+        run: |
+          pip install -q huggingface_hub
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          # Stages where restarting would be pointless or harmful
+          OK = {"RUNNING", "APP_STARTING", "BUILDING", "RUNNING_BUILDING"}
+
+          repos = [s.strip() for s in os.environ["SPACES"].split(",") if s.strip()]
+
+          # Logs on a public repo are public, so print numbers, never Space names.
+          for i, repo in enumerate(repos, 1):
+              try:
+                  stage = str(api.get_space_runtime(repo).stage).split(".")[-1].upper()
+                  print(f"space {i}: {stage}")
+                  if stage not in OK:
+                      api.restart_space(repo)
+                      print(f"space {i}: restart requested")
+              except Exception as e:
+                  print(f"space {i}: error ({type(e).__name__})")
+          PY
